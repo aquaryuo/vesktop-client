@@ -133,7 +133,7 @@ function loadFace(face: Face) {
     return loaded;
 }
 
-async function loadFont(font: Font, sample?: string) {
+export async function loadFont(font: Font, sample?: string) {
     const url = "https://fonts.googleapis.com/css2?family=" + font.family.replaceAll(" ", "+") + (font.axes ? ":" + font.axes : "");
     let sheet = sheets.get(url);
     if (!sheet) {

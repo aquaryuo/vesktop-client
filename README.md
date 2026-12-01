@@ -6,7 +6,7 @@ My plugins for Vencord and Equicord:
 - Emoji Interface: restyles the emoji, sticker and GIF picker, and adds resizing, GIF tags, a Downloads tab, hiding servers and categories, and moving favorites between accounts.
 - MyCommands: gives these plugins' commands their own section in the command list.
 - FakePing: right-click a message and pick Fake Ping to highlight it like a ping. Only you see it.
-- Meme: `/meme` turns someone's avatar or banner into a black and white "born to say, forced to say" GIF, with top and bottom text, .gg/ryuo in the corner, and a fade in, fade out or slow zoom. It opens in the upload box so you can check it before sending.
+- Meme: `/meme` makes a "born to say, forced to say" GIF from someone's avatar or banner, black and white unless you turn on colour, with .gg/ryuo in the corner. Only you see it. Write the top and bottom text there, pick the avatar or banner, the font, bold or italic, and a fade in, fade out or slow zoom, then send, save or copy it.
 - Optimize This S\*\*t: makes Discord lighter and its menus faster without changing how it looks, and stops your avatar and banner from flicking back to old ones after you change them. An optional setting makes Settings and other dimmed windows smoother, with a plain dark backdrop behind them.
 
 ## Install
