@@ -49,6 +49,17 @@
     border: 1px solid var(--q-line-faint);
 }
 
+.vc-quote-busy {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    padding: 4px 10px;
+    background: color-mix(in srgb, var(--q-bg) 80%, transparent);
+    color: var(--q-text);
+    font-size: 12px;
+    pointer-events: none;
+}
+
 .vc-quote-toggles {
     display: flex;
     flex-wrap: wrap;

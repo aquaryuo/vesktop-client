@@ -2,6 +2,7 @@ import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, 
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { fetchUserProfile } from "@utils/discord";
+import { Logger } from "@utils/Logger";
 import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { saveFile } from "@utils/web";
@@ -11,7 +12,7 @@ import { findByCodeLazy } from "@webpack";
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
 import { ChannelStore, Constants, FluxDispatcher, GuildMemberStore, IconUtils, MessageStore, PendingReplyStore, React, ReferencedMessageStore, RestAPI, showToast, UploadHandler, UserProfileStore, UserStore, UserUtils, useEffect, useRef, useState } from "@webpack/common";
 
-import { EFFECTS, EMOJI_BASE, FONTS, Media, PLACES, QuoteContent, QuoteStyle, renderQuote, shownMedia, unloadFonts } from "./draw";
+import { EFFECTS, EMOJI_BASE, FONTS, Media, Native, PLACES, QuoteContent, QuoteStyle, renderQuote, shownMedia, unloadFonts } from "./draw";
 import managedStyle from "./styles.css?managed";
 
 interface Quote {
@@ -20,6 +21,7 @@ interface Quote {
 }
 
 const quotes = new Map<string, Quote>();
+const logger = new Logger("Quote");
 
 const createMessageRecord: (raw: any) => Message = findByCodeLazy(".createFromServer(", ".isBlockedForMessage", "messageReference:");
 
@@ -42,7 +44,7 @@ const TOGGLES: [keyof QuoteStyle, string, string | { d: string; }][] = [
     ["vertical", "Tall layout", "NEW"],
     ["emojis", "Custom emojis", { d: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01" }],
     ["stickers", "Stickers", { d: "M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3zM15 3v4a2 2 0 0 0 2 2h4M8 13h.01M16 13h.01M10 16s.8 1 2 1c1.3 0 2-1 2-1" }],
-    ["images", "Images", { d: "M18 22H4a2 2 0 0 1-2-2V6M22 13l-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18M10 8a2 2 0 1 0 4 0a2 2 0 1 0-4 0M8 2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" }],
+    ["images", "Images, GIFs and videos", { d: "M18 22H4a2 2 0 0 1-2-2V6M22 13l-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18M10 8a2 2 0 1 0 4 0a2 2 0 1 0-4 0M8 2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" }],
     ["reply", "Show reply", { d: "m9 17-5-5 5-5M20 18v-2a4 4 0 0 0-4-4H4" }],
     ["credit", "Quoted by", { d: "M12 20h9M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z" }],
 ];
@@ -204,13 +206,112 @@ async function videoFrames(blob: Blob): Promise<Media> {
     }
 }
 
+type Box = [start: number, end: number];
+
+function boxes(view: DataView, [start, end]: Box) {
+    const found: Record<string, Box[]> = {};
+    for (let p = start; p + 8 <= end;) {
+        const short = view.getUint32(p);
+        const head = short === 1 ? 16 : 8;
+        const size = short === 1 ? Number(view.getBigUint64(p + 8)) : short || end - p;
+        if (size < head) break;
+        (found[String.fromCharCode(...new Uint8Array(view.buffer, p + 4, 4))] ??= []).push([p + head, p + size]);
+        p += size;
+    }
+    return found;
+}
+
+function mp4Video(buffer: ArrayBuffer) {
+    const view = new DataView(buffer);
+    const u32 = (p: number) => view.getUint32(p);
+    const box = (from: Box, ...path: string[]) => path.reduce((b, name) => boxes(view, b)[name][0], from);
+    const table = (b: Box | undefined, width: number) => b ? Array.from({ length: u32(b[0] + 4) }, (_, i) => b[0] + 8 + i * width) : [];
+    for (const trak of boxes(view, box([0, buffer.byteLength], "moov")).trak) {
+        const mdia = box(trak, "mdia");
+        if (u32(box(mdia, "hdlr")[0] + 8) !== 0x76696465) continue;
+        const [mdhd] = box(mdia, "mdhd");
+        const scale = 1e6 / u32(mdhd + (view.getUint8(mdhd) ? 20 : 12));
+        const stbl = boxes(view, box(mdia, "minf", "stbl"));
+        const entry = stbl.stsd[0][0] + 8;
+        const sample = boxes(view, [entry + 86, entry + u32(entry)]);
+        const [config, configEnd] = sample.avcC[0];
+        const space = sample.colr && view.getUint16(sample.colr[0][0] + 8) === 1 ? "bt709" : "smpte170m";
+        const [stsz] = stbl.stsz[0];
+        const size = (i: number) => u32(stsz + 4) || u32(stsz + 12 + i * 4);
+        const wide = !stbl.stco;
+        const chunks = table((stbl.stco ?? stbl.co64)[0], wide ? 8 : 4).map(p => wide ? Number(view.getBigUint64(p)) : u32(p));
+        const offsets: number[] = [];
+        table(stbl.stsc[0], 12).forEach((p, r, runs) => {
+            for (let c = u32(p) - 1; c < (r + 1 < runs.length ? u32(runs[r + 1]) - 1 : chunks.length); c++) {
+                for (let s = 0, at = chunks[c]; s < u32(p + 4); s++, at += size(offsets.length - 1)) offsets.push(at);
+            }
+        });
+        const decode: number[] = [];
+        let length = 0;
+        for (const p of table(stbl.stts[0], 8)) for (let n = 0; n < u32(p); n++, length += u32(p + 4)) decode.push(length);
+        const shown = [...decode];
+        let i = 0;
+        for (const p of table(stbl.ctts?.[0], 8)) for (let n = 0; n < u32(p); n++) shown[i++] += view.getInt32(p + 4);
+        const keys = stbl.stss && new Set(table(stbl.stss[0], 4).map(p => u32(p) - 1));
+        return {
+            codec: "avc1." + [1, 2, 3].map(k => view.getUint8(config + k).toString(16).padStart(2, "0")).join(""),
+            description: new Uint8Array(buffer, config, configEnd - config),
+            colorSpace: { matrix: space, primaries: space, transfer: space, fullRange: false } as const,
+            length: length * scale,
+            samples: offsets.map((offset, k) => ({ offset, size: size(k), decode: decode[k] * scale, shown: shown[k] * scale, key: !keys || keys.has(k) }))
+        };
+    }
+}
+
+async function decodedFrames(blob: Blob) {
+    const buffer = await blob.arrayBuffer();
+    const video = mp4Video(buffer);
+    if (!video?.samples.length) return;
+    const config = { codec: video.codec, description: video.description, colorSpace: video.colorSpace };
+    if (!(await VideoDecoder.isConfigSupported(config)).supported) return;
+    const first = Math.min(...video.samples.map(s => s.shown));
+    const shown = video.samples.map(s => Math.round(s.shown - first)).sort((a, b) => a - b);
+    const ends = new Map<number, number>();
+    for (let time = 0, i = 0; time * 1000 < video.length && time < MAX_FRAMES * VIDEO_STEP; time += VIDEO_STEP) {
+        while (shown[i + 1] <= time * 1000) i++;
+        ends.set(shown[i], time + VIDEO_STEP);
+    }
+    const last = Math.max(...ends.keys());
+    const frames: Promise<Media[number]>[] = [];
+    const decoder = new VideoDecoder({
+        output: frame => {
+            const end = ends.get(frame.timestamp);
+            if (end === undefined) return frame.close();
+            frames.push(createImageBitmap(frame, fit(frame.displayWidth, frame.displayHeight)).then(image => ({ image, end })).finally(() => frame.close()));
+        },
+        error: () => { }
+    });
+    try {
+        decoder.configure(config);
+        for (const s of video.samples) {
+            if (s.decode - first > last) break;
+            decoder.decode(new EncodedVideoChunk({ type: s.key ? "key" : "delta", timestamp: Math.round(s.shown - first), data: new Uint8Array(buffer, s.offset, s.size) }));
+        }
+        await decoder.flush();
+    } finally {
+        if (decoder.state !== "closed") decoder.close();
+    }
+    const media = (await Promise.all(frames)).sort((a, b) => a.end - b.end);
+    return media.length ? media : undefined;
+}
+
 interface MediaRef {
     still?: string;
     video?: string;
 }
 
+async function fetchVideo(url: string) {
+    const { data, type } = await Native.getMedia(url);
+    return new Blob([data], { type });
+}
+
 async function loadMedia({ still, video }: MediaRef) {
-    const moving = video && await fetchBlob(video).then(videoFrames).catch(() => undefined);
+    const moving = video && await fetchVideo(video).then(async blob => await decodedFrames(blob).catch(() => undefined) ?? videoFrames(blob)).catch(() => undefined);
     if (moving?.length) return moving;
     return still ? imageFrames(await fetchBlob(still)) : undefined;
 }
@@ -239,35 +340,57 @@ const toPng = (canvas: HTMLCanvasElement) => new Promise<Blob>((resolve, reject)
 
 async function makeGif(content: QuoteContent, style: QuoteStyle, signal?: AbortSignal) {
     const { times, length } = frameTimes(shownMedia(content, style));
+    const { canvas, box, base, drawMedia } = await renderQuote(content, style, true);
+    const { width, height } = canvas;
+    const delay = (i: number) => (times[i + 1] ?? length) - times[i];
+    const full = canvas.getContext("2d")!.getImageData(0, 0, width, height).data;
     const gif = GIFEncoder();
-    let last: Uint8ClampedArray | undefined;
-    for (const [i, time] of times.entries()) {
-        signal?.throwIfAborted();
-        const canvas = await renderQuote(content, style, time);
-        const { data, width, height } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
-        const delay = (times[i + 1] ?? length) - time;
-        if (!last) {
-            const palette = quantize(data, 256);
-            gif.writeFrame(applyPalette(data, palette), width, height, { palette, delay });
-        } else {
-            const changed: number[] = [];
-            for (let p = 0; p < data.length; p += 4) {
-                if (data[p] !== last[p] || data[p + 1] !== last[p + 1] || data[p + 2] !== last[p + 2]) changed.push(p);
-            }
-            const pixels = new Uint8ClampedArray(changed.length * 4);
-            changed.forEach((p, j) => pixels.set(data.subarray(p, p + 4), j * 4));
-            const palette = changed.length ? quantize(pixels, 255) : [];
-            const mapped = changed.length ? applyPalette(pixels, palette) : new Uint8Array();
-            const transparentIndex = palette.push([0, 0, 0]) - 1;
-            const index = new Uint8Array(width * height).fill(transparentIndex);
-            changed.forEach((p, j) => index[p / 4] = mapped[j]);
-            gif.writeFrame(index, width, height, { palette, delay, transparent: true, transparentIndex, dispose: 1 });
-        }
-        last = data;
-        await new Promise(resolve => setTimeout(resolve));
+    const done = () => {
+        gif.finish();
+        return new Blob([gif.bytesView() as Uint8Array<ArrayBuffer>], { type: "image/gif" });
+    };
+    if (!box || !base || times.length < 2) {
+        const palette = quantize(full, 256);
+        gif.writeFrame(applyPalette(full, palette), width, height, { palette });
+        return done();
     }
-    gif.finish();
-    return new Blob([gif.bytesView() as Uint8Array<ArrayBuffer>], { type: "image/gif" });
+
+    const ctx = Object.assign(document.createElement("canvas"), { width: box.w, height: box.h }).getContext("2d", { willReadFrequently: true })!;
+    ctx.translate(-box.x, -box.y);
+    const draw = (time: number) => {
+        ctx.putImageData(base, 0, 0);
+        drawMedia(ctx, time);
+        return ctx.getImageData(0, 0, box.w, box.h).data;
+    };
+    let last = draw(times[0]);
+    for (let row = 0; row < box.h; row++) {
+        full.set(last.subarray(row * box.w * 4, (row + 1) * box.w * 4), ((box.y + row) * width + box.x) * 4);
+    }
+    const firstPalette = quantize(full, 256);
+    gif.writeFrame(applyPalette(full, firstPalette), width, height, { palette: firstPalette, delay: delay(0) });
+
+    for (let i = 1; i < times.length; i++) {
+        await scheduler.yield();
+        signal?.throwIfAborted();
+        const data = draw(times[i]);
+        const changed: number[] = [];
+        for (let p = 0; p < data.length; p += 4) {
+            if (data[p] !== last[p] || data[p + 1] !== last[p + 1] || data[p + 2] !== last[p + 2]) changed.push(p);
+        }
+        const pixels = new Uint8ClampedArray(changed.length * 4);
+        changed.forEach((p, j) => pixels.set(data.subarray(p, p + 4), j * 4));
+        const palette = changed.length ? quantize(pixels, 255, { format: "rgb444" }) : [];
+        const mapped = changed.length ? applyPalette(pixels, palette) : new Uint8Array();
+        const transparentIndex = palette.push([0, 0, 0]) - 1;
+        const index = new Uint8Array(width * height).fill(transparentIndex);
+        changed.forEach((p, j) => {
+            const px = p / 4;
+            index[(box.y + Math.floor(px / box.w)) * width + box.x + px % box.w] = mapped[j];
+        });
+        gif.writeFrame(index, width, height, { palette, delay: delay(i), transparent: true, transparentIndex, dispose: 1 });
+        last = data;
+    }
+    return done();
 }
 
 function stickerURL({ id, format_type }: Message["stickerItems"][number]) {
@@ -277,7 +400,7 @@ function stickerURL({ id, format_type }: Message["stickerItems"][number]) {
 
 function imageURL({ proxy_url, width, height }: { proxy_url: string; width?: number; height?: number; }) {
     if (!width || !height) return proxy_url;
-    const scale = Math.min(1, 1024 / Math.max(width, height));
+    const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
     const url = new URL(proxy_url);
     url.searchParams.set("width", String(Math.round(width * scale)));
     url.searchParams.set("height", String(Math.round(height * scale)));
@@ -306,6 +429,7 @@ function Picker({ label, value, items, onChange }: { label: string; value: strin
 function QuoteCard({ quote, channelId }: { quote: Quote; channelId: string; }) {
     const [style, setStyle] = useState(quote.style);
     const [url, setUrl] = useState<string>();
+    const [moving, setMoving] = useState(false);
     const blob = useRef<Blob | undefined>(undefined);
     const gif = useRef<Promise<Blob> | undefined>(undefined);
 
@@ -319,16 +443,25 @@ function QuoteCard({ quote, channelId }: { quote: Quote; channelId: string; }) {
             made.push(URL.createObjectURL(b));
             setUrl(made.at(-1));
         };
-        renderQuote(quote.content, style).then(toPng).then(b => {
+        renderQuote(quote.content, style).then(r => toPng(r.canvas)).then(b => {
             if (abort.signal.aborted) return;
             blob.current = b;
             show(b);
             if (settings.store.format === "gif" && shownMedia(quote.content, style).some(m => m.length > 1)) {
-                (gif.current ??= makeGif(quote.content, style, abort.signal)).then(show, () => { });
+                setMoving(true);
+                (gif.current ??= makeGif(quote.content, style, abort.signal)).then(show, e => {
+                    if (abort.signal.aborted) return;
+                    gif.current = undefined;
+                    logger.error("Couldn't animate the quote", e);
+                    showToast({ text: "Couldn't make the quote move", variant: "critical" });
+                }).finally(() => {
+                    if (!abort.signal.aborted) setMoving(false);
+                });
             }
         }).catch(() => showToast({ text: "Couldn't draw the quote", variant: "critical" }));
         return () => {
             abort.abort();
+            setMoving(false);
             made.forEach(u => URL.revokeObjectURL(u));
         };
     }, [style]);
@@ -370,6 +503,7 @@ function QuoteCard({ quote, channelId }: { quote: Quote; channelId: string; }) {
     return (
         <div className={classes("vc-quote", style.vertical && "vc-quote-vertical")}>
             {url && <img className="vc-quote-image" src={url} alt={`Quote of ${quote.content.name}: ${quote.content.text}`} />}
+            {moving && <span className="vc-quote-busy" role="status">Making it move…</span>}
             <div className="vc-quote-toggles">
                 {TOGGLES.filter(([key]) => !locked(key)).map(([key, title, label]) => (
                     <button
@@ -418,7 +552,7 @@ const MAX_MESSAGES = 10;
 function readMessage(message: Message, emojis: EmojiRef[]) {
     const spoilers = message.content.match(/\|\|[\s\S]*?\|\|/g) ?? [];
     const bare = (link: string) => link.replace(/[?#].*$/, "");
-    const embeds = message.embeds.filter(e => (e.type === "image" || e.type === "gifv") && (e.image ?? e.thumbnail) && !spoilers.some(s => s.includes(bare(e.url))));
+    const embeds = message.embeds.filter(e => (e.type === "image" || e.type === "gifv" || e.type === "video") && (e.image ?? e.thumbnail) && !spoilers.some(s => s.includes(bare(e.url))));
     const links = new Set(embeds.map(e => bare(e.url)));
     const onlyMedia = message.content.trim().split(/\s+/).every(word => links.has(bare(word)));
     return {
@@ -430,7 +564,7 @@ function readMessage(message: Message, emojis: EmojiRef[]) {
                 const media = (e.image ?? e.thumbnail)!;
                 return {
                     still: imageURL({ proxy_url: media.proxyURL ?? media.url, width: media.width, height: media.height }),
-                    video: e.type === "gifv" ? e.video?.proxyURL ?? e.video?.url : undefined
+                    video: e.type === "image" ? undefined : e.video?.proxyURL
                 };
             })
         ]

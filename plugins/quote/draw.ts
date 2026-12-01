@@ -72,7 +72,7 @@ export interface QuoteContent {
     quoter: string;
 }
 
-const Native = VencordNative.pluginHelpers.Quote as PluginNative<typeof import("./native")>;
+export const Native = VencordNative.pluginHelpers.Quote as PluginNative<typeof import("./native")>;
 
 interface Font {
     family: string;
@@ -207,7 +207,7 @@ function frameAt(media: Media, time: number) {
     return (media.find(f => t < f.end) ?? media[0]).image;
 }
 
-export async function renderQuote(content: QuoteContent, style: QuoteStyle, time = 0) {
+export async function renderQuote(content: QuoteContent, style: QuoteStyle, keepBase = false) {
     const font = FONTS.find(f => f.alias === style.font) ?? FONTS[0];
     const { family } = font;
     const [width, height] = style.vertical ? [720, 1280] : [1200, 630];
@@ -309,7 +309,7 @@ export async function renderQuote(content: QuoteContent, style: QuoteStyle, time
         });
     };
 
-    const media = shownMedia(content, style).map(m => frameAt(m, time));
+    const media = shownMedia(content, style);
     const replyPad = 16;
     const replyPic = 64;
     const replyEnds = replyPad * 2 + (reply?.avatar ? replyPic + replyPad : 0) + (reply?.image ? replyPic + replyPad : 0);
@@ -334,7 +334,7 @@ export async function renderQuote(content: QuoteContent, style: QuoteStyle, time
     const above = reply ? replyHeight + gap : 0;
     const room = inner.h - footer - gap - header - above;
 
-    const ratio = media.reduce((sum, m) => sum + m.width / m.height, 0);
+    const ratio = media.reduce((sum, m) => sum + m[0].image.width / m[0].image.height, 0);
     const textRoom = media.length ? room * 0.6 - gap : room;
     const jumbo = !text.replace(EMOJI, "").replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\p{Join_Control}\p{Variation_Selector}\s]/gu, "");
 
@@ -403,12 +403,13 @@ export async function renderQuote(content: QuoteContent, style: QuoteStyle, time
     ctx.textAlign = "center";
 
     if (text && media.length) y += gap;
+    const mediaY = y;
     let mediaX = centerX - (mediaHeight * ratio + gap * (media.length - 1)) / 2;
-    for (const m of media) {
-        const w = mediaHeight * m.width / m.height;
-        ctx.drawImage(m, mediaX, y, w, mediaHeight);
-        mediaX += w + gap;
-    }
+    const placed = media.map(m => {
+        const spot = { m, x: mediaX, w: mediaHeight * m[0].image.width / m[0].image.height };
+        mediaX += spot.w + gap;
+        return spot;
+    });
 
     let fy = style.place === "top" ? inner.y : style.place === "bottom" ? inner.y + inner.h - footer : start + body + gap;
     if (rule && style.place !== "top") {
@@ -426,5 +427,23 @@ export async function renderQuote(content: QuoteContent, style: QuoteStyle, time
     fy += userSize * 1.4;
     if (style.credit) ctx.fillText(credit, centerX, fy);
 
-    return canvas;
+    const shadow = banner ? 16 : 0;
+    const drawMedia = (target: CanvasRenderingContext2D, time: number) => {
+        target.shadowColor = bg + "99";
+        target.shadowBlur = shadow;
+        for (const p of placed) target.drawImage(frameAt(p.m, time), p.x, mediaY, p.w, mediaHeight);
+    };
+    let box: { x: number; y: number; w: number; h: number; } | undefined;
+    if (placed.length) {
+        const pad = shadow * 2 + 2;
+        const last = placed.at(-1)!;
+        const x = Math.max(0, Math.floor(placed[0].x - pad));
+        const boxY = Math.max(0, Math.floor(mediaY - pad));
+        const w = Math.min(width, Math.ceil(last.x + last.w + pad)) - x;
+        const h = Math.min(height, Math.ceil(mediaY + mediaHeight + pad)) - boxY;
+        if (w > 0 && h > 0) box = { x, y: boxY, w, h };
+    }
+    const base = keepBase && box ? ctx.getImageData(box.x, box.y, box.w, box.h) : undefined;
+    drawMedia(ctx, 0);
+    return { canvas, box, base, drawMedia };
 }
