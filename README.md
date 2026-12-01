@@ -6,6 +6,7 @@ My plugins for Vencord and Equicord:
 - Emoji Interface: restyles the emoji, sticker and GIF picker, and adds resizing, GIF tags, a Downloads tab, hiding servers and categories, and moving favorites between accounts.
 - MyCommands: gives these plugins' commands their own section in the command list.
 - FakePing: right-click a message and pick Fake Ping to highlight it like a ping. Only you see it.
+- Meme: `/meme` turns someone's avatar or banner into a black and white "born to say, forced to say" GIF, with top and bottom text, .gg/ryuo in the corner, and a fade in, fade out or slow zoom. It opens in the upload box so you can check it before sending.
 - Optimize This S\*\*t: makes Discord lighter and its menus faster without changing how it looks, and stops your avatar and banner from flicking back to old ones after you change them. An optional setting makes Settings and other dimmed windows smoother, with a plain dark backdrop behind them.
 
 ## Install
@@ -71,7 +72,7 @@ BetterVencord rebuilt with its own build script after 2026-11-04 gets `@zenfs/co
 To add them by hand:
 
 1. Download this repo with Code > Download ZIP, or `git clone https://github.com/aquaryuo/vesktop-client`.
-2. Copy `emojiInterface`, `fakePing`, `myCommands`, `optimizeThisShit` and `quote` from `plugins` into `src/userplugins` in your BetterVencordPatchset folder or your Vencord or Equicord clone. BetterVencord's build deletes `dist`, so plugins copied there are lost.
+2. Copy `emojiInterface`, `fakePing`, `meme`, `myCommands`, `optimizeThisShit` and `quote` from `plugins` into `src/userplugins` in your BetterVencordPatchset folder or your Vencord or Equicord clone. BetterVencord's build deletes `dist`, so plugins copied there are lost.
 3. Rebuild the way you usually do. For BetterVencord that's `pnpm dlx tsx scripts/build.ts`, adding `--equicord` for Equicord.
 4. Restart Discord or Vesktop and turn the plugins on in Settings. To update, copy the folders again and rebuild.
 
