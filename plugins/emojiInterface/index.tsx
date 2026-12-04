@@ -1250,10 +1250,6 @@ export default definePlugin({
                     replace: 'children:[$1,this.renderHeaderContent(),$self.renderPlus("gif")]'
                 },
                 {
-                    match: /handleSelectGIF=\((\i),(\i)\)=>\{/,
-                    replace: "$&if(!$self.allowGif($1,$2))return;"
-                },
-                {
                     match: /(data:\i===\i\.\i\.FAVORITES\?)(function\(\i,\i\)\{.+?\}\)\}\(\i,\i\))/,
                     replace: "$1$self.filterGifs($2)"
                 },
@@ -1273,10 +1269,16 @@ export default definePlugin({
         },
         {
             find: 'source_object:"GIF Picker",gif_url:',
-            replacement: {
-                match: /(\i)\((\i)\.url,void 0,void 0,!0,void 0,(\i)\)/,
-                replace: "$1($self.gifContent($2),void 0,void 0,!0,void 0,$3)"
-            }
+            replacement: [
+                {
+                    match: /useCallback\(\((\i),(\i)\)=>\{(?=if\(\2\?\.shiftKey===!0)/,
+                    replace: "$&if(!$self.allowGif($1,$2))return;"
+                },
+                {
+                    match: /(\i)\((\i)\.url,void 0,void 0,!0,void 0,(\i)\)/,
+                    replace: "$1($self.gifContent($2),void 0,void 0,!0,void 0,$3)"
+                }
+            ]
         },
         {
             find: "oncanplay=this.handleCanPlay",
